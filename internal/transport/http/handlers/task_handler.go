@@ -21,16 +21,50 @@ func NewTaskHandler(usecase taskusecase.Usecase) *TaskHandler {
 }
 
 func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
-	var req taskMutationDTO
+	var req createTaskRequestDTO
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 
+	if req.Recurrence != nil {
+		created, err := h.usecase.CreateWithRecurrence(r.Context(), taskusecase.CreateWithRecurrenceInput{
+			Title:       req.Title,
+			Description: req.Description,
+			Status:      req.Status,
+			Recurrence: taskusecase.RecurrenceInput{
+				Type:         req.Recurrence.Type,
+				StartDate:    req.Recurrence.StartDate,
+				EndDate:      req.Recurrence.EndDate,
+				IntervalDays: req.Recurrence.IntervalDays,
+				DayOfMonth:   req.Recurrence.DayOfMonth,
+				Dates:        req.Recurrence.Dates,
+				Parity:       req.Recurrence.Parity,
+			},
+		})
+		if err != nil {
+			writeUsecaseError(w, err)
+			return
+		}
+
+		tasks := make([]taskDTO, 0, len(created.Tasks))
+		for i := range created.Tasks {
+			tasks = append(tasks, newTaskDTO(&created.Tasks[i]))
+		}
+
+		writeJSON(w, http.StatusCreated, createRecurringTasksResponseDTO{
+			RecurrenceGroupID: created.RecurrenceGroupID,
+			CreatedCount:      len(created.Tasks),
+			Tasks:             tasks,
+		})
+		return
+	}
+
 	created, err := h.usecase.Create(r.Context(), taskusecase.CreateInput{
-		Title:       req.Title,
-		Description: req.Description,
-		Status:      req.Status,
+		Title:         req.Title,
+		Description:   req.Description,
+		Status:        req.Status,
+		ScheduledDate: req.ScheduledDate,
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -63,7 +97,7 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req taskMutationDTO
+	var req updateTaskRequestDTO
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -98,7 +132,11 @@ func (h *TaskHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
-	tasks, err := h.usecase.List(r.Context())
+	tasks, err := h.usecase.List(r.Context(), taskusecase.ListInput{
+		DateFrom:          queryValuePtr(r, "date_from"),
+		DateTo:            queryValuePtr(r, "date_to"),
+		RecurrenceGroupID: queryValuePtr(r, "recurrence_group_id"),
+	})
 	if err != nil {
 		writeUsecaseError(w, err)
 		return
@@ -110,6 +148,15 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+func queryValuePtr(r *http.Request, key string) *string {
+	value := r.URL.Query().Get(key)
+	if value == "" {
+		return nil
+	}
+
+	return &value
 }
 
 func getIDFromRequest(r *http.Request) (int64, error) {

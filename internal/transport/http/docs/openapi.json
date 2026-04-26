@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Task Service API",
-    "version": "1.0.0",
-    "description": "CRUD API for tasks built with clean architecture."
+    "version": "1.1.0",
+    "description": "CRUD API for medical task tracking with optional recurring task creation."
   },
   "servers": [
     {
@@ -21,6 +21,40 @@
       "get": {
         "tags": ["Tasks"],
         "summary": "List tasks",
+        "parameters": [
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "description": "Return tasks scheduled on or after this date.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "example": "2026-05-01"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "description": "Return tasks scheduled on or before this date.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "example": "2026-05-31"
+            }
+          },
+          {
+            "name": "recurrence_group_id",
+            "in": "query",
+            "required": false,
+            "description": "Return only tasks from a recurrence group.",
+            "schema": {
+              "type": "string",
+              "example": "a905d8f432e542d6ac84f6fdd8ad21a9"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Task list",
@@ -32,26 +66,98 @@
                 }
               }
             }
-          }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       },
       "post": {
         "tags": ["Tasks"],
-        "summary": "Create task",
+        "summary": "Create task or recurring task instances",
+        "description": "Without recurrence creates one task. With recurrence creates one task instance per generated calendar date.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CreateTaskRequest" }
+              "schema": { "$ref": "#/components/schemas/CreateTaskRequest" },
+              "examples": {
+                "singleTask": {
+                  "summary": "Single task",
+                  "value": {
+                    "title": "Позвонить пациенту",
+                    "description": "Уточнить самочувствие",
+                    "status": "new",
+                    "scheduled_date": "2026-05-10"
+                  }
+                },
+                "daily": {
+                  "summary": "Daily recurrence",
+                  "value": {
+                    "title": "Ежедневный обзвон пациентов",
+                    "description": "Проверить состояние пациентов после операции",
+                    "status": "new",
+                    "recurrence": {
+                      "type": "daily",
+                      "start_date": "2026-05-01",
+                      "end_date": "2026-05-10",
+                      "interval_days": 2
+                    }
+                  }
+                },
+                "monthly": {
+                  "summary": "Monthly recurrence",
+                  "value": {
+                    "title": "Сформировать отчет",
+                    "description": "Ежемесячная отчетность",
+                    "status": "new",
+                    "recurrence": {
+                      "type": "monthly",
+                      "start_date": "2026-01-01",
+                      "end_date": "2026-06-30",
+                      "day_of_month": 15
+                    }
+                  }
+                },
+                "specificDates": {
+                  "summary": "Specific dates",
+                  "value": {
+                    "title": "Инвентаризация",
+                    "description": "Проверить остатки",
+                    "status": "new",
+                    "recurrence": {
+                      "type": "specific_dates",
+                      "dates": ["2026-05-03", "2026-05-10", "2026-05-17"]
+                    }
+                  }
+                },
+                "monthParity": {
+                  "summary": "Even month days",
+                  "value": {
+                    "title": "Формирование отчетности по четным дням",
+                    "description": "Подготовить отчет",
+                    "status": "new",
+                    "recurrence": {
+                      "type": "month_parity",
+                      "start_date": "2026-05-01",
+                      "end_date": "2026-05-31",
+                      "parity": "even"
+                    }
+                  }
+                }
+              }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Created task",
+            "description": "Created task or recurring task instances",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/Task" },
+                    { "$ref": "#/components/schemas/CreateRecurringTasksResponse" }
+                  ]
+                }
               }
             }
           },
@@ -85,7 +191,8 @@
       },
       "put": {
         "tags": ["Tasks"],
-        "summary": "Update task",
+        "summary": "Update one task instance",
+        "description": "Updates the selected task instance only. It does not update the whole recurrence group.",
         "parameters": [
           {
             "name": "id",
@@ -117,7 +224,8 @@
       },
       "delete": {
         "tags": ["Tasks"],
-        "summary": "Delete task",
+        "summary": "Delete one task instance",
+        "description": "Deletes the selected task instance only. It does not delete the whole recurrence group.",
         "parameters": [
           {
             "name": "id",
@@ -159,16 +267,67 @@
         "properties": {
           "title": {
             "type": "string",
-            "example": "Prepare release"
+            "example": "Позвонить пациенту"
           },
           "description": {
             "type": "string",
-            "example": "Collect release notes and check migrations"
+            "example": "Уточнить самочувствие"
           },
           "status": {
             "type": "string",
             "enum": ["new", "in_progress", "done"],
             "example": "new"
+          },
+          "scheduled_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "example": "2026-05-10"
+          },
+          "recurrence": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/RecurrenceRequest" }]
+          }
+        }
+      },
+      "RecurrenceRequest": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["daily", "monthly", "specific_dates", "month_parity"]
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-05-01"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-05-31"
+          },
+          "interval_days": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 2
+          },
+          "day_of_month": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "example": 15
+          },
+          "dates": {
+            "type": "array",
+            "items": { "type": "string", "format": "date" },
+            "example": ["2026-05-03", "2026-05-10", "2026-05-17"]
+          },
+          "parity": {
+            "type": "string",
+            "enum": ["even", "odd"],
+            "example": "even"
           }
         }
       },
@@ -178,11 +337,11 @@
         "properties": {
           "title": {
             "type": "string",
-            "example": "Prepare release"
+            "example": "Позвонить пациенту"
           },
           "description": {
             "type": "string",
-            "example": "Collect release notes and check migrations"
+            "example": "Уточнить самочувствие"
           },
           "status": {
             "type": "string",
@@ -191,19 +350,47 @@
           }
         }
       },
+      "CreateRecurringTasksResponse": {
+        "type": "object",
+        "properties": {
+          "recurrence_group_id": {
+            "type": "string",
+            "example": "a905d8f432e542d6ac84f6fdd8ad21a9"
+          },
+          "created_count": {
+            "type": "integer",
+            "example": 5
+          },
+          "tasks": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Task" }
+          }
+        }
+      },
       "Task": {
         "type": "object",
         "properties": {
           "id": { "type": "integer", "format": "int64", "example": 1 },
-          "title": { "type": "string", "example": "Prepare release" },
+          "title": { "type": "string", "example": "Позвонить пациенту" },
           "description": {
             "type": "string",
-            "example": "Collect release notes and check migrations"
+            "example": "Уточнить самочувствие"
           },
           "status": {
             "type": "string",
             "enum": ["new", "in_progress", "done"],
             "example": "new"
+          },
+          "scheduled_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "example": "2026-05-10"
+          },
+          "recurrence_group_id": {
+            "type": "string",
+            "nullable": true,
+            "example": "a905d8f432e542d6ac84f6fdd8ad21a9"
           },
           "created_at": {
             "type": "string",
@@ -220,7 +407,7 @@
       "Error": {
         "type": "object",
         "properties": {
-          "error": { "type": "string", "example": "task not found" }
+          "error": { "type": "string", "example": "invalid task input: title is required" }
         }
       }
     }
